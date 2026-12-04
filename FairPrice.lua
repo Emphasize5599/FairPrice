@@ -14,6 +14,7 @@
 	/fp on|off          turn FairPrice off entirely (Auctionator prices as before)
 	/fp options         open the options panel
 	/fp greens          random-stat greens from the last full AH scan, and how the read went
+	/fp roll on|off     the upgrade line under Need/Greed roll windows
 --]]
 
 local P = FairPricePricing
@@ -552,6 +553,10 @@ SlashCmdList.FAIRPRICE = function(msg)
 			local ok, n = FP.Depth.SampleAHledger()
 			if ok then say("recorded " .. n .. " items from AHledger's current table") end
 		end
+	elseif cmd == "roll" then
+		if arg == "on" or arg == "off" then FP.Config().lootRollMarker = (arg == "on") end
+		say("loot roll upgrade marker " .. (FP.Config().lootRollMarker == false and "off" or "on") .. " - /fp roll on|off")
+		if FP.LootRoll then pcall(FP.LootRoll.UpdateAll) end
 	elseif cmd == "greens" then
 		-- random-stat greens: read the auction house's full listing now, then list them
 		local G = FP.Gear
