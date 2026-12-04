@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: FairPrice
+## Notes: Prices Auctionator's sell box from the 7-day median and how fast the item sells, instead of always undercutting. Undercut mode is a setting.
+## Author: Ben (with Claude)
+## Version: 1.31.2
+## Dependencies: Auctionator
+## OptionalDeps: AHledger, Pawn
+## SavedVariables: FairPriceDB, FairPriceDepthDB, FairPriceLearnDB, FairPriceDiagDB
+
+Pricing.lua
+FairPrice.lua
+ItemLog.lua
+Diag.lua
+Depth.lua
+Learn.lua
+Gear.lua
+Reload.lua
+WatchPanel.lua
+Options.lua
