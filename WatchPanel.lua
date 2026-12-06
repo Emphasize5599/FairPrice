@@ -123,8 +123,10 @@ function P.Rows()
 	local pairGain = G.bundleGainById or {}
 	-- the level cap: nothing that needs more than your level + levels ahead
 	local maxLevel = (UnitLevel("player") or 0) + G.LevelsAhead()
+	-- (only from item data already loaded: no new requests to the server)
+	local cachedFn = C_Item.IsItemDataCachedByID
 	local function tooHigh(id, req)
-		req = req or select(5, C_Item.GetItemInfo(id))
+		if not req and (not cachedFn or cachedFn(id)) then req = select(5, C_Item.GetItemInfo(id)) end
 		return req ~= nil and req > maxLevel
 	end
 	-- dual-wield pairs: one row each, from the last gear check

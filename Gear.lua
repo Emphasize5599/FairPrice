@@ -366,6 +366,10 @@ function G.MeetsRequirements(id)
 	return true
 end
 
+-- The gear check scores items up to this many levels above you, whatever the
+-- level cap, so changing the cap is only a filter (see G.ApplyLevelCap).
+G.EVAL_AHEAD = 10
+
 -- How far above your level to look (setting, default 3).
 function G.LevelsAhead()
 	local v = tonumber(FP.Config().gearLevelsAhead)
@@ -374,27 +378,20 @@ function G.LevelsAhead()
 end
 
 -- Change how far above your level to look, from the gear panel, the options
--- or /fp gear levels. The panel narrows right away; once the clicking stops
--- the gear check reruns (so raising it finds the higher-level upgrades), the
--- watchlist follows, and the panel refreshes again.
-local levelsSeq = 0
+-- or /fp gear levels. Uses what the last gear check already scored (it covers
+-- up to G.EVAL_AHEAD levels above you), so nothing is asked of the server:
+-- the list, the dual-wield pairs, the watchlist and the panel just refilter.
 function G.SetLevelsAhead(v)
 	v = math.max(0, math.min(10, math.floor(tonumber(v) or G.LEVEL_AHEAD)))
 	FP.Config().gearLevelsAhead = v
+	if G.last and G.last.all then
+		G.ApplyLevelCap()
+		pcall(G.SyncWatchlist, G.last.list)
+	elseif G.CheckNew then
+		pcall(G.CheckNew) -- no gear check yet this session
+	end
 	local panel = FP.WatchPanel
 	if panel and panel.Refresh then pcall(panel.Refresh) end
-	levelsSeq = levelsSeq + 1
-	local mine = levelsSeq
-	local function rerun()
-		if levelsSeq ~= mine then return end
-		local started = G.EvaluateAsync(function(list, ...)
-			G.CheckResults(list, ...)
-			if panel and panel.Refresh then pcall(panel.Refresh) end
-		end)
-		-- a check already running: try again once it's done
-		if not started and C_Timer and C_Timer.After then C_Timer.After(1, rerun) end
-	end
-	if C_Timer and C_Timer.After then C_Timer.After(0.6, rerun) else rerun() end
 	return v
 end
 
@@ -991,7 +988,7 @@ function G.Evaluate(yield)
 	local maxRequests = G.AHOpen() and 0 or G.MAX_REQUESTS
 	for id, o in pairs(listings) do
 		local qLevel = o and G.QuestieRequiredLevel(id)
-		if qLevel and qLevel > level + G.LevelsAhead() then
+		if qLevel and qLevel > level + G.EVAL_AHEAD then
 			skippedHigh = skippedHigh + 1
 			o = nil
 		end
@@ -1014,7 +1011,7 @@ function G.Evaluate(yield)
 				pending = pending + 1
 				waitInfo = waitInfo + 1
 				if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
-			elseif reqLevel > level + G.LevelsAhead() then
+			elseif reqLevel > level + G.EVAL_AHEAD then
 				-- above the level range
 			elseif G.MeetsRequirements(id) == false then
 				locked = locked + 1 -- a profession you don't have (or not enough skill), or another class
@@ -1070,7 +1067,7 @@ function G.Evaluate(yield)
 			suffixSeen = suffixSeen + 1
 			local _, _, _, _, _, classID, subclassID = (C_Item.GetItemInfoInstant or GetItemInfoInstant)(e.id)
 			local name, _, quality, _, reqLevel = C_Item.GetItemInfo(e.link)
-			if name and G.Usable(classID, subclassID, level) and (reqLevel or 0) <= level + G.LevelsAhead()
+			if name and G.Usable(classID, subclassID, level) and (reqLevel or 0) <= level + G.EVAL_AHEAD
 				and G.MeetsRequirements(e.id) ~= false then
 				local stats = statsOf(e.link)
 				if stats then
@@ -1091,11 +1088,30 @@ function G.Evaluate(yield)
 		if x.affordable ~= y.affordable then return x.affordable end
 		return x.gain > y.gain
 	end)
-	local bundles = G.Bundles(cands, hitRoom, money)
-	G.last = { ts = scan.ts, list = list, pending = pending, randomStats = randomStats,
+	G.last = { ts = scan.ts, all = list, cands = cands, pending = pending, randomStats = randomStats,
 		waitInfo = waitInfo, waitStats = waitStats, skippedHigh = skippedHigh, locked = locked,
-		bundles = bundles, suffixRead = suffixRead, suffixSeen = suffixSeen, unreadable = G.unreadable }
-	return list, pending, randomStats, scan.ts
+		suffixRead = suffixRead, suffixSeen = suffixSeen, unreadable = G.unreadable }
+	G.ApplyLevelCap(hitRoom, money)
+	return G.last.list, pending, randomStats, scan.ts
+end
+
+-- The check scores everything up to G.EVAL_AHEAD levels above you; the level
+-- cap (the panel's -/+, the options, /fp gear levels) only filters those
+-- results. So changing it needs no new item data: G.last.list and the
+-- dual-wield pairs are rebuilt from what the last check already scored.
+function G.ApplyLevelCap(hitRoom, money)
+	local last = G.last
+	if not last or not last.all then return end
+	local cap = UnitLevel("player") + G.LevelsAhead()
+	local list, cands = {}, {}
+	for _, u in ipairs(last.all) do
+		if (u.reqLevel or 0) <= cap then list[#list + 1] = u end
+	end
+	for _, c in ipairs(last.cands or {}) do
+		if (c.reqLevel or 0) <= cap then cands[#cands + 1] = c end
+	end
+	last.list = list
+	last.bundles = G.Bundles(cands, hitRoom or G.HitRoom(), money or (GetMoney and GetMoney()) or math.huge)
 end
 
 local function say(msg) print("|cff66ccffFairPrice|r: " .. msg) end
