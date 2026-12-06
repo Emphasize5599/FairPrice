@@ -2,7 +2,7 @@
 ## Title: FairPrice
 ## Notes: Prices Auctionator's sell box from the 7-day median and how fast the item sells, instead of always undercutting. Undercut mode is a setting.
 ## Author: Ben (with Claude)
-## Version: 1.33.1
+## Version: 1.33.2
 ## Dependencies: Auctionator
 ## OptionalDeps: AHledger, Pawn
 ## SavedVariables: FairPriceDB, FairPriceDepthDB, FairPriceLearnDB, FairPriceDiagDB
