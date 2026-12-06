@@ -373,6 +373,31 @@ function G.LevelsAhead()
 	return math.max(0, math.min(10, v))
 end
 
+-- Change how far above your level to look, from the gear panel, the options
+-- or /fp gear levels. The panel narrows right away; once the clicking stops
+-- the gear check reruns (so raising it finds the higher-level upgrades), the
+-- watchlist follows, and the panel refreshes again.
+local levelsSeq = 0
+function G.SetLevelsAhead(v)
+	v = math.max(0, math.min(10, math.floor(tonumber(v) or G.LEVEL_AHEAD)))
+	FP.Config().gearLevelsAhead = v
+	local panel = FP.WatchPanel
+	if panel and panel.Refresh then pcall(panel.Refresh) end
+	levelsSeq = levelsSeq + 1
+	local mine = levelsSeq
+	local function rerun()
+		if levelsSeq ~= mine then return end
+		local started = G.EvaluateAsync(function(list, ...)
+			G.CheckResults(list, ...)
+			if panel and panel.Refresh then pcall(panel.Refresh) end
+		end)
+		-- a check already running: try again once it's done
+		if not started and C_Timer and C_Timer.After then C_Timer.After(1, rerun) end
+	end
+	if C_Timer and C_Timer.After then C_Timer.After(0.6, rerun) else rerun() end
+	return v
+end
+
 -- Usable by you and within the level range.
 function G.Eligible(id)
 	local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant

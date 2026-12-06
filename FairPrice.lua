@@ -588,9 +588,8 @@ SlashCmdList.FAIRPRICE = function(msg)
 			c.gearWatchMax = math.min(100, tonumber(mx))
 			say("AHledger watchlist: at most " .. c.gearWatchMax .. " gear upgrades")
 		elseif lv then
-			c.gearLevelsAhead = math.min(10, tonumber(lv))
-			say("gear upgrades up to " .. c.gearLevelsAhead .. " level(s) above yours")
-			if FP.Gear.CheckNew then pcall(FP.Gear.CheckNew) end
+			local v = FP.Gear.SetLevelsAhead(tonumber(lv))
+			say("gear upgrades up to " .. v .. " level(s) above yours")
 		elseif arg:match("^type") then
 			local want = arg:match("^type%s+(%S+)")
 			local keys = {}

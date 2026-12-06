@@ -121,10 +121,17 @@ function P.Rows()
 	local instant = C_Item.GetItemInfoInstant or GetItemInfoInstant
 	local filter = currentFilter()
 	local pairGain = G.bundleGainById or {}
+	-- the level cap: nothing that needs more than your level + levels ahead
+	local maxLevel = (UnitLevel("player") or 0) + G.LevelsAhead()
+	local function tooHigh(id, req)
+		req = req or select(5, C_Item.GetItemInfo(id))
+		return req ~= nil and req > maxLevel
+	end
 	-- dual-wield pairs: one row each, from the last gear check
 	if not filter.suffixOnly and (not filter.locs or filter.locs.INVTYPE_WEAPON) then
 		for i, b in ipairs(G.last and G.last.bundles or {}) do
 			if i > G.BUNDLE_SHOW then break end
+			if not (tooHigh(b.main.id) or tooHigh(b.off.id)) then
 			local p1, p2 = G.LowestListed(b.main.id), G.LowestListed(b.off.id)
 			local price = (p1 and p2) and (b.main.id == b.off.id and p1 * 2 or p1 + p2) or nil
 			local cost = price or b.price
@@ -137,12 +144,13 @@ function P.Rows()
 				value = cost and cost > 0 and b.gain / (cost / 10000) or nil,
 				under = (cost and b.median and b.median > 0) and (b.median - cost) / b.median or nil,
 			}
+			end
 		end
 	end
 	for id, w in pairs((filter.bundlesOnly or filter.suffixOnly) and {} or watch) do
 		local _, _, _, equipLoc = instant(id)
 		if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG"
-			and (not filter.locs or filter.locs[equipLoc]) then
+			and (not filter.locs or filter.locs[equipLoc]) and not tooHigh(id) then
 			local name, link = C_Item.GetItemInfo(id)
 			local gain = G.GainFor(id, hitRoom)
 			local price = G.LowestListed(id)
@@ -170,7 +178,7 @@ function P.Rows()
 		for _, u in ipairs(G.last and G.last.list or {}) do
 			local _, _, _, equipLoc = instant(u.id)
 			if (u.suffix or not shown[u.id]) and (not filter.locs or filter.locs[equipLoc])
-				and (not filter.suffixOnly or u.suffix) then
+				and (not filter.suffixOnly or u.suffix) and not tooHigh(u.id, u.reqLevel) then
 				if not u.suffix then shown[u.id] = true end
 				local price = u.suffix and u.price or (G.LowestListed(u.id) or u.price)
 				local name = (u.link and u.link:match("%[(.-)%]")) or C_Item.GetItemInfo(u.id) or ("item " .. u.id)
@@ -216,6 +224,10 @@ local function draw()
 		end
 	end
 	frame.filterButton:SetText("Type: " .. currentFilter().label)
+	if frame.levelText then
+		local v = FP.Gear.LevelsAhead()
+		frame.levelText:SetText(string.format("|cffffffff+%d|r  (up to level %d)", v, (UnitLevel("player") or 0) + v))
+	end
 	frame.footer:SetText(#data == 0 and (currentFilter().suffixOnly and "|cff888888No random-stat green upgrades read yet: they come from AHledger's full scan when you open the auction house. /fp greens says how the last read went.|r"
 		or currentFilter().locs and "|cff888888Nothing of this type on the watchlist.|r"
 		or "|cff888888No gear on the watchlist yet. /fp gear finds upgrades and adds them.|r")
@@ -300,6 +312,33 @@ local function build()
 	menu:Hide()
 	frame.filterMenu = menu
 	fb:SetScript("OnClick", function() if menu:IsShown() then menu:Hide() else menu:Show() end end)
+
+	-- level cap, under the type filter: - and + change how far above your
+	-- level to look; the list follows right away and again after the recheck
+	local lvLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	lvLabel:SetPoint("TOPLEFT", fb, "BOTTOMLEFT", 2, -10)
+	lvLabel:SetText("Levels above yours:")
+	local minus = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	minus:SetSize(22, 20)
+	minus:SetPoint("LEFT", lvLabel, "RIGHT", 6, 0)
+	minus:SetText("-")
+	local lvText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	lvText:SetPoint("LEFT", minus, "RIGHT", 6, 0)
+	lvText:SetWidth(110)
+	lvText:SetJustifyH("LEFT")
+	frame.levelText = lvText
+	local plus = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	plus:SetSize(22, 20)
+	plus:SetPoint("LEFT", lvText, "RIGHT", 2, 0)
+	plus:SetText("+")
+	local function bump(d)
+		menu:Hide()
+		offset = 0
+		FP.Gear.SetLevelsAhead(FP.Gear.LevelsAhead() + d)
+		draw()
+	end
+	minus:SetScript("OnClick", function() bump(-1) end)
+	plus:SetScript("OnClick", function() bump(1) end)
 
 	-- column headers (click to sort)
 	for _, col in ipairs(COLS) do

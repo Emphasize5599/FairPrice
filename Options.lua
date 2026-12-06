@@ -152,13 +152,7 @@ local function build()
 	add(stepper(panel, -298, "Gear: levels above yours",
 		"The gear watch (and the AHledger watchlist entries it keeps) includes upgrades up to this many levels above your level.", 0, 10,
 		function() return FP.Gear and FP.Gear.LevelsAhead and FP.Gear.LevelsAhead() or tonumber(cfg().gearLevelsAhead) or 3 end, function(v)
-			cfg().gearLevelsAhead = v
-			-- re-check right away (once the clicking stops), so the list and watchlist follow
-			if FP.Gear and FP.Gear.CheckNew and C_Timer and C_Timer.After then
-				FP.levelsRecheck = (FP.levelsRecheck or 0) + 1
-				local mine = FP.levelsRecheck
-				C_Timer.After(1, function() if FP.levelsRecheck == mine then pcall(FP.Gear.CheckNew) end end)
-			end
+			if FP.Gear and FP.Gear.SetLevelsAhead then FP.Gear.SetLevelsAhead(v) else cfg().gearLevelsAhead = v end
 		end,
 		function(v) return "+" .. v end))
 
