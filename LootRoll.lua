@@ -30,6 +30,9 @@ function LR.Describe(link)
 	if classID and (classID == 2 or classID == 4) and not G.Usable(classID, subclassID, UnitLevel("player")) then
 		return "Can't use", 0.6, 0.6, 0.6
 	end
+	if G.IsExcluded and G.IsExcluded(classID, subclassID, equipLoc) then
+		return "Left out (your gear options)", 0.6, 0.6, 0.6
+	end
 	local gain = G.GainForLink(link)
 	if gain == nil then return nil end
 	if gain <= 0.5 then return "Not an upgrade", 0.75, 0.75, 0.75 end

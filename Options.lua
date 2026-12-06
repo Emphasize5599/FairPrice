@@ -156,8 +156,44 @@ local function build()
 		end,
 		function(v) return "+" .. v end))
 
+	-- gear types to leave out, for this class
+	local y = -334
+	local G = FP.Gear
+	local types = G and G.ExcludableForClass and G.ExcludableForClass() or {}
+	if #types > 0 then
+		local head = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+		head:SetPoint("TOPLEFT", 16, y)
+		local className = UnitClass and UnitClass("player") or "your class"
+		head:SetText("Gear finder: leave out (" .. className .. ")")
+		y = y - 20
+		local COLS, COLW, ROWH = 3, 190, 24
+		for i, t in ipairs(types) do
+			local b = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+			b:SetSize(24, 24)
+			b:SetPoint("TOPLEFT", 16 + ((i - 1) % COLS) * COLW, y - math.floor((i - 1) / COLS) * ROWH)
+			local text = b.Text or b.text
+			if not text then
+				text = b:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+				text:SetPoint("LEFT", b, "RIGHT", 2, 0)
+			end
+			text:SetText(t.label)
+			b:SetScript("OnClick", function(self) G.SetExcluded(t.key, self:GetChecked() and true or false) end)
+			b:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText("Leave out " .. t.label:lower(), 1, 1, 1)
+				GameTooltip:AddLine("Checked: never shown as an upgrade in the gear panel (All gear included), the AHledger watchlist or the loot roll marker. "
+					.. "For this class only. The list updates right away.", nil, nil, nil, true)
+				GameTooltip:Show()
+			end)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			b.sync = function() b:SetChecked(G.ExcludedSet()[t.key] == true) end
+			add(b)
+		end
+		y = y - math.ceil(#types / COLS) * ROWH - 12
+	end
+
 	local rules = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-	rules:SetPoint("TOPLEFT", 16, -334)
+	rules:SetPoint("TOPLEFT", 16, y)
 	rules:SetWidth(560)
 	rules:SetJustifyH("LEFT")
 	rules:SetText("Which median (fit on 5 days of AHledger history for every item on RP-PvP Alliance US): "
@@ -165,7 +201,7 @@ local function build()
 		.. "when far fewer units are listed than usual, it leans on the 7-day median too; with nothing listed, the 7-day median.")
 
 	local src = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-	src:SetPoint("TOPLEFT", 16, -362)
+	src:SetPoint("TOPLEFT", rules, "BOTTOMLEFT", 0, -10)
 	src:SetWidth(560)
 	src:SetJustifyH("LEFT")
 

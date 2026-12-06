@@ -152,7 +152,7 @@ function P.Rows()
 	for id, w in pairs((filter.bundlesOnly or filter.suffixOnly) and {} or watch) do
 		local _, _, _, equipLoc = instant(id)
 		if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG"
-			and (not filter.locs or filter.locs[equipLoc]) and not tooHigh(id) then
+			and (not filter.locs or filter.locs[equipLoc]) and not tooHigh(id) and not G.IsExcludedItem(id) then
 			local name, link = C_Item.GetItemInfo(id)
 			local gain = G.GainFor(id, hitRoom)
 			local price = G.LowestListed(id)

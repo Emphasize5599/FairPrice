@@ -395,11 +395,97 @@ function G.SetLevelsAhead(v)
 	return v
 end
 
+--[[ Gear types you've left out of the gear finder, per class (the options
+	page lists the types your class can use). Left-out types are still scored
+	by the gear check, so switching one back on needs no new data; they're
+	filtered out of the upgrade list, the dual-wield pairs, the watchlist, the
+	panel and the loot roll marker. Hunters leave out thrown weapons by
+	default: Auto Shot and the hunter shots need a bow, gun or crossbow. --]]
+G.EXCLUDABLE = {
+	{ key = "w2", label = "Bows", classID = 2, sub = 2 },
+	{ key = "w3", label = "Guns", classID = 2, sub = 3 },
+	{ key = "w18", label = "Crossbows", classID = 2, sub = 18 },
+	{ key = "w16", label = "Thrown", classID = 2, sub = 16 },
+	{ key = "w19", label = "Wands", classID = 2, sub = 19 },
+	{ key = "w0", label = "One-hand axes", classID = 2, sub = 0 },
+	{ key = "w7", label = "One-hand swords", classID = 2, sub = 7 },
+	{ key = "w4", label = "One-hand maces", classID = 2, sub = 4 },
+	{ key = "w15", label = "Daggers", classID = 2, sub = 15 },
+	{ key = "w13", label = "Fist weapons", classID = 2, sub = 13 },
+	{ key = "w1", label = "Two-hand axes", classID = 2, sub = 1 },
+	{ key = "w8", label = "Two-hand swords", classID = 2, sub = 8 },
+	{ key = "w5", label = "Two-hand maces", classID = 2, sub = 5 },
+	{ key = "w6", label = "Polearms", classID = 2, sub = 6 },
+	{ key = "w10", label = "Staves", classID = 2, sub = 10 },
+	{ key = "a1", label = "Cloth armor", classID = 4, sub = 1 },
+	{ key = "a2", label = "Leather armor", classID = 4, sub = 2 },
+	{ key = "a3", label = "Mail armor", classID = 4, sub = 3 },
+	{ key = "a4", label = "Plate armor", classID = 4, sub = 4 },
+	{ key = "a6", label = "Shields", classID = 4, sub = 6 },
+	{ key = "held", label = "Held in off-hand", equipLoc = "INVTYPE_HOLDABLE" },
+}
+G.DEFAULT_EXCLUDE = { HUNTER = { w16 = true } }
+
+local function playerClass() return (UnitClass and select(2, UnitClass("player"))) or "HUNTER" end
+
+-- This class's left-out set (a table of key = true).
+function G.ExcludedSet()
+	local c = FP.Config()
+	c.gearExclude = c.gearExclude or {}
+	local class = playerClass()
+	if c.gearExclude[class] == nil then
+		local d = {}
+		for k, v in pairs(G.DEFAULT_EXCLUDE[class] or {}) do d[k] = v end
+		c.gearExclude[class] = d
+	end
+	return c.gearExclude[class]
+end
+
+function G.ExcludeKey(classID, subclassID, equipLoc)
+	if equipLoc == "INVTYPE_HOLDABLE" then return "held" end
+	if classID == 2 then return "w" .. tostring(subclassID) end
+	if classID == 4 and subclassID and subclassID ~= 0 then return "a" .. tostring(subclassID) end
+	return nil
+end
+
+function G.IsExcluded(classID, subclassID, equipLoc)
+	local key = G.ExcludeKey(classID, subclassID, equipLoc)
+	return key ~= nil and G.ExcludedSet()[key] == true
+end
+
+-- From an item id or link (GetItemInfoInstant: no server request).
+function G.IsExcludedItem(item)
+	local instant = C_Item.GetItemInfoInstant or GetItemInfoInstant
+	local _, _, _, equipLoc, _, classID, subclassID = instant(item)
+	return G.IsExcluded(classID, subclassID, equipLoc)
+end
+
+-- Turn a type on or off for this class; everything refilters right away.
+function G.SetExcluded(key, on)
+	G.ExcludedSet()[key] = on and true or nil
+	if G.last and G.last.all then
+		G.ApplyLevelCap()
+		pcall(G.SyncWatchlist, G.last.list)
+	end
+	local panel = FP.WatchPanel
+	if panel and panel.Refresh then pcall(panel.Refresh) end
+end
+
+-- Types your class can use at all (by level 60), for the options page.
+function G.ExcludableForClass()
+	local out = {}
+	for _, t in ipairs(G.EXCLUDABLE) do
+		if t.equipLoc or G.Usable(t.classID, t.sub, 60) then out[#out + 1] = t end
+	end
+	return out
+end
+
 -- Usable by you and within the level range.
 function G.Eligible(id)
 	local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
 	local _, _, _, equipLoc, _, classID, subclassID = instant(id)
 	if not SLOTS[equipLoc] then return false end
+	if G.IsExcluded(classID, subclassID, equipLoc) then return false end
 	local level = UnitLevel("player")
 	if not G.Usable(classID, subclassID, level) then return false end
 	local _, _, _, _, reqLevel = C_Item.GetItemInfo(id)
@@ -1105,10 +1191,10 @@ function G.ApplyLevelCap(hitRoom, money)
 	local cap = UnitLevel("player") + G.LevelsAhead()
 	local list, cands = {}, {}
 	for _, u in ipairs(last.all) do
-		if (u.reqLevel or 0) <= cap then list[#list + 1] = u end
+		if (u.reqLevel or 0) <= cap and not G.IsExcludedItem(u.id) then list[#list + 1] = u end
 	end
 	for _, c in ipairs(last.cands or {}) do
-		if (c.reqLevel or 0) <= cap then cands[#cands + 1] = c end
+		if (c.reqLevel or 0) <= cap and not G.IsExcludedItem(c.id) then cands[#cands + 1] = c end
 	end
 	last.list = list
 	last.bundles = G.Bundles(cands, hitRoom or G.HitRoom(), money or (GetMoney and GetMoney()) or math.huge)
@@ -1171,8 +1257,9 @@ function G.IsUpgradeLink(link, itemID)
 	-- a weapon or armor type you're not trained in is never an upgrade; gear
 	-- above your level that would be one later counts as an upgrade (kept)
 	local instant = C_Item.GetItemInfoInstant or GetItemInfoInstant
-	local _, _, _, _, _, classID, subclassID = instant(link)
+	local _, _, _, equipLoc2, _, classID, subclassID = instant(link)
 	if classID and not G.Usable(classID, subclassID, UnitLevel("player")) then return false end
+	if G.IsExcluded(classID, subclassID, equipLoc2) then return false end
 	local id = itemID or (instant(link))
 	if id and G.MeetsRequirements(id) == false then return false end
 	return gain > 0.5
