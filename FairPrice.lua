@@ -601,20 +601,20 @@ SlashCmdList.FAIRPRICE = function(msg)
 		elseif arg:match("^scale") then
 			local want = arg:match("^scale%s+(%S+)")
 			if want == "pawn" or want == "fairprice" then
-				c.gearScale = want
+				FP.Gear.SetClassSetting("gearScale", want)
 				FP.Gear.ResetWeights()
 			end
 			pcall(FP.Gear.SyncPawn)
 			local _, source, unit = FP.Gear.ActiveWeights()
-			say("gear is scored with " .. source .. " (gains in " .. unit .. "). Hunters: /fp gear scale fairprice|pawn")
+			say("gear is scored with " .. source .. " (gains in " .. unit .. "). Hunters and paladins: /fp gear scale fairprice|pawn")
 		elseif arg:match("^hitbonus") then
 			local n = tonumber(arg:match("^hitbonus%s+(%S+)"))
-			if n and n >= 0 and n <= 20 then c.gearHitBonus = n; FP.Gear.ResetHit(); pcall(FP.Gear.SyncPawn) end
+			if n and n >= 0 and n <= 20 then FP.Gear.SetClassSetting("gearHitBonus", n); FP.Gear.ResetHit(); pcall(FP.Gear.SyncPawn) end
 			say(string.format("hit from outside your gear (racials, talents): %s%%. Set it to your character sheet's Hit Chance minus the hit on your gear: /fp gear hitbonus <n>",
-				tonumber(c.gearHitBonus) or 0))
+				tonumber(FP.Gear.ClassSetting("gearHitBonus")) or 0))
 		elseif arg:match("^hitcap") then
 			local n = tonumber(arg:match("^hitcap%s+(%S+)"))
-			if n and n >= 0 and n <= 30 then c.gearHitCap = n; FP.Gear.ResetHit(); pcall(FP.Gear.SyncPawn) end
+			if n and n >= 0 and n <= 30 then FP.Gear.SetClassSetting("gearHitCap", n); FP.Gear.ResetHit(); pcall(FP.Gear.SyncPawn) end
 			local st = FP.Gear.HitState()
 			say(string.format("hit target %s%% (counting %.1f%%: %.1f%% from gear, %.1f%% from /fp gear hitbonus): hit counts up to it, nothing past it. "
 				.. "/fp gear hitcap <n> - 5 = mobs your level, 8 = bosses 3 levels up", FP.Gear.HitCap(), st.total, st.gear, st.bonus or 0))
@@ -651,11 +651,11 @@ SlashCmdList.FAIRPRICE = function(msg)
 		if arg == "on" or arg == "off" then c.pawnMatch = arg == "on" end
 		local ok = FP.Gear.SyncPawn()
 		if FP.Gear.PawnShouldMatch() then
-			say(ok and string.format("Pawn now uses FairPrice's hunter leveling list (scale \"Hunter leveling (FairPrice)\"); its own hunter scales are hidden. Hit is worth %.1f per 1%% in Pawn right now (%.1f%% left to your %s%% target). /fp pawn off to undo",
+			say(ok and string.format("Pawn now uses " .. FP.Gear.OwnList().source .. " (scale \"" .. FP.Gear.OwnList().label .. "\"); its own scales for your class are hidden. Hit is worth %.1f per 1%% in Pawn right now (%.1f%% left to your %s%% target). /fp pawn off to undo",
 				FP.Gear.pawnHitWeight or 0, math.max(0, FP.Gear.HitRoom()), FP.Gear.HitCap())
 				or "Pawn isn't loaded yet - it'll switch to FairPrice's list once it is")
 		else
-			say("Pawn uses its own scales" .. (c.pawnMatch == false and ". /fp pawn on to make it match FairPrice" or " (FairPrice is using Pawn's scale, or you're not a hunter)"))
+			say("Pawn uses its own scales" .. (c.pawnMatch == false and ". /fp pawn on to make it match FairPrice" or " (FairPrice is using Pawn's scale, or it has no list of its own for your class and talents)"))
 		end
 	elseif cmd == "diag" then
 		if FP.Diag then FP.Diag.Slash(arg)

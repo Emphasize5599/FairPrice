@@ -1,6 +1,6 @@
 --[[
 	FairPrice gear watch: upgrades for you on the auction house, scored with
-	our hunter stat priority (Hunter-Stat-Tier-List-Forever.md), and flagged
+	your class's stat priority (own lists for hunters and Ret paladins), flagged
 	when they're listed under their normal price.
 
 	- Listings come from AHledger's newest scan for your faction (every item
@@ -52,18 +52,58 @@ G.WEIGHTS = {
 	MeleeDps = 0.5,
 }
 G.HUNTER_WEIGHTS = G.WEIGHTS
+
+-- Retribution paladin, leveling, in Strength-equivalents. Weapon DPS leads by
+-- a wide margin (1 DPS = 14 AP = 7 Strength). Forever's Holy Strike,
+-- Judgements and Consecration scale with spell power, so that counts too. You
+-- take the hits yourself, so Stamina is worth more than on the hunter.
+G.PALADIN_WEIGHTS = {
+	MeleeDps = 7,
+	HitRating = 10,   -- per 1%, until the hit target
+	CritRating = 8,   -- per 1%
+	ExpertiseRating = 7, -- per 1%
+	Strength = 1,
+	SpellDamage = 0.7,
+	SpellPower = 0.7,
+	HolySpellDamage = 0.7,
+	Agility = 0.5,    -- crit and dodge; no attack power for paladins
+	Stamina = 0.5,
+	Ap = 0.45,
+	Intellect = 0.4,
+	Spirit = 0.3,
+	Armor = 0.02,
+}
+
+-- FairPrice's own lists. tree: only while that talent tree leads (or before
+-- you have talents); on another tree Pawn's scale for it is used instead.
+G.CLASS_LISTS = {
+	HUNTER = { weights = G.HUNTER_WEIGHTS, source = "FairPrice's hunter leveling list", unit = "Agi-equiv",
+		scaleID = "HunterLeveling", label = "Hunter leveling (FairPrice)", color = "abd473" },
+	PALADIN = { weights = G.PALADIN_WEIGHTS, source = "FairPrice's Retribution leveling list", unit = "Str-equiv", tree = 3,
+		scaleID = "PaladinRetLeveling", label = "Retribution leveling (FairPrice)", color = "f48cba" },
+}
+
+-- Settings that belong to a class, not the account (hit from racials and
+-- talents, hit target, whose stat list). The hunter keeps the original names.
+local function classKey(key)
+	local class = UnitClass and select(2, UnitClass("player"))
+	if class == nil or class == "HUNTER" then return key end
+	return key .. "_" .. class
+end
+function G.ClassSetting(key) return FP.Config()[classKey(key)] end
+function G.SetClassSetting(key, v) FP.Config()[classKey(key)] = v end
 G.HIT_CAP = 8 -- default target; /fp gear hitcap <n> (5 = mobs your level, 8 = bosses 3 levels up)
 G.SPELL_HIT_CAP = 4
 
 function G.HitCap()
-	local c = FP.Config()
-	return tonumber(c.gearHitCap) or G.HIT_CAP
+	return tonumber(G.ClassSetting("gearHitCap")) or G.HIT_CAP
 end
 
 --[[ Whose stat priority: your class and talent tree.
-	- Hunters: FairPrice's own leveling list above (from the stat tier list),
-	  unless /fp gear scale pawn picks Pawn's scale for your tree instead.
-	- Every other class: Pawn's scale for your class and the talent tree you
+	- Hunters and Retribution paladins (or a paladin with no talents yet):
+	  FairPrice's own leveling lists above, unless /fp gear scale pawn picks
+	  Pawn's scale for your tree instead.
+	- Everyone else: Pawn's scale for your class and the talent tree you
 	  have the most points in (Pawn ships one per tree for Forever; druids get
 	  Feral damage for the Feral tree). While you're under 60, Stamina counts
 	  at least half as much as your main stat: Pawn's scales are made for level
@@ -97,6 +137,18 @@ function G.PawnScaleName(class, tab)
 	return '"Classic":' .. class .. spec
 end
 
+-- FairPrice's own list for your class and tree, or nil when Pawn's applies.
+function G.OwnList()
+	local class = UnitClass and select(2, UnitClass("player"))
+	local list = G.CLASS_LISTS[class or "HUNTER"]
+	if not list or G.ClassSetting("gearScale") == "pawn" then return nil end
+	if list.tree then
+		local tree = G.Spec()
+		if tree and tree ~= list.tree then return nil end
+	end
+	return list
+end
+
 local weightsCache, weightsAt = nil, -1000
 function G.ResetWeights() weightsCache = nil end
 
@@ -104,11 +156,11 @@ function G.ResetWeights() weightsCache = nil end
 function G.ActiveWeights()
 	local now = GetTime and GetTime() or 0
 	if weightsCache and now - weightsAt < 5 then return weightsCache[1], weightsCache[2], weightsCache[3] end
-	local c = FP.Config()
 	local class = UnitClass and select(2, UnitClass("player"))
 	local w, source, unit
-	if (class == nil or class == "HUNTER") and c.gearScale ~= "pawn" then
-		w, source, unit = G.HUNTER_WEIGHTS, "FairPrice's hunter leveling list", "Agi-equiv"
+	local own = G.OwnList()
+	if own then
+		w, source, unit = own.weights, own.source, own.unit
 	else
 		local name = G.PawnScaleName(class or "HUNTER", (G.Spec()))
 		local scale = name and PawnCommon and PawnCommon.Scales and PawnCommon.Scales[name]
@@ -123,8 +175,9 @@ function G.ActiveWeights()
 				w.Stamina = math.max(w.Stamina or 0, main * G.LEVELING_STAMINA)
 			end
 			source, unit = "Pawn's " .. (scale.LocalizedName or name) .. " scale", "pts"
-		elseif class == "HUNTER" then
-			w, source, unit = G.HUNTER_WEIGHTS, "FairPrice's hunter leveling list (Pawn's scale isn't loaded)", "Agi-equiv"
+		elseif G.CLASS_LISTS[class or "HUNTER"] then
+			local list = G.CLASS_LISTS[class or "HUNTER"]
+			w, source, unit = list.weights, list.source .. " (Pawn's scale isn't loaded)", list.unit
 		else
 			w, source, unit = {}, "nothing (needs Pawn for your class)", "pts"
 		end
@@ -549,7 +602,7 @@ function G.HitState()
 		end
 	end
 	-- hit from outside gear (racials, talents) that you've told FairPrice about
-	local bonus = tonumber(FP.Config().gearHitBonus) or 0
+	local bonus = tonumber(G.ClassSetting("gearHitBonus")) or 0
 	G.spellHitRoom = G.SPELL_HIT_CAP - spell
 	hitState, hitStateAt = { total = math.max(gear + bonus, game), gear = gear, bonus = bonus, per = per, hidden = hidden }, now
 	return hitState
@@ -1267,6 +1320,32 @@ end
 
 G.WATCH_BY_GAIN, G.WATCH_BY_VALUE = 2, 3
 
+--[[ AHledger's watchlist is shared by all your characters, so each entry
+	remembers which of them want it. A character only takes an item off when no
+	other one still wants it. A claim lapses after 30 days without that
+	character checking gear, so a retired one doesn't hold items forever. --]]
+G.WATCH_CLAIM = 30 * 86400
+local function me() return (UnitName and UnitName("player")) or "?" end
+local function claims(id, create)
+	local c = cfg()
+	c.gearWatchOwner = c.gearWatchOwner or {}
+	if create and not c.gearWatchOwner[id] then c.gearWatchOwner[id] = {} end
+	return c.gearWatchOwner[id]
+end
+function G.WatchClaim(id, now) claims(id, true)[me()] = now end
+-- Gives up this character's claim; true if another one still wants the item.
+function G.WatchRelease(id, now)
+	local o = claims(id)
+	if not o then return false end
+	o[me()] = nil
+	for who, at in pairs(o) do
+		if now - (tonumber(at) or 0) > G.WATCH_CLAIM then o[who] = nil end
+	end
+	if next(o) then return true end
+	cfg().gearWatchOwner[id] = nil
+	return false
+end
+
 -- Puts upgrades on AHledger's watchlist and takes FairPrice's own entries off
 -- once they're no longer upgrades. Returns added, removed.
 function G.SyncWatchlist(list)
@@ -1303,6 +1382,7 @@ function G.SyncWatchlist(list)
 	pick(function(x, y) return (x.perGold or 0) > (y.perGold or 0) end, G.WATCH_BY_VALUE, true)
 	for _, u in ipairs(picked) do
 		want[u.id] = true
+		G.WatchClaim(u.id, now)
 		if not db.watch[u.id] then
 			local name = C_Item.GetItemInfo(u.id)
 			db.watch[u.id] = { name = name, addedAt = now, pctBelow = math.floor(G.DEAL * 100 + 0.5) }
@@ -1316,6 +1396,7 @@ function G.SyncWatchlist(list)
 		if i > 3 then break end
 		for _, part in ipairs({ b.main, b.off }) do
 			want[part.id] = true
+			G.WatchClaim(part.id, now)
 			if not db.watch[part.id] then
 				local name = C_Item.GetItemInfo(part.id)
 				db.watch[part.id] = { name = name, addedAt = now, pctBelow = math.floor(G.DEAL * 100 + 0.5) }
@@ -1371,7 +1452,7 @@ function G.PruneWatchlist(keep, cut)
 					drop = gain ~= nil and gain <= 0.5
 				end
 			end
-			if drop then
+			if drop and not G.WatchRelease(id, now) then
 				db.watch[id] = nil
 				db.watchRemoved = db.watchRemoved or {}
 				db.watchRemoved[id] = now
@@ -1548,15 +1629,16 @@ f:SetScript("OnEvent", function(_, event)
 	end)
 end)
 
---[[ Pawn matches FairPrice. On a hunter scored with FairPrice's list, FairPrice
-	adds that list to Pawn as a scale ("Hunter leveling (FairPrice)"), shows it
-	and hides Pawn's own hunter scales, so Pawn's upgrade arrows and
-	percentages agree with FairPrice. The scales it hid are remembered and
-	shown again when you turn this off (/fp pawn off) or switch FairPrice to
-	Pawn's scale (/fp gear scale pawn). Pawn can't cap a stat, so its hit
-	weight is adjusted to your hit total instead (G.PawnHitWeight). --]]
-G.PAWN_PROVIDER, G.PAWN_SCALE_ID = "FairPrice", "HunterLeveling"
-G.PAWN_SCALE = '"FairPrice":HunterLeveling'
+--[[ Pawn matches FairPrice. While you're scored with one of FairPrice's own
+	lists (G.CLASS_LISTS), FairPrice adds that list to Pawn as a scale, shows it
+	and hides Pawn's own scales for your class, so Pawn's upgrade arrows and
+	percentages agree with FairPrice. The scales it hid are remembered per
+	character (Pawn shows and hides scales per character) and shown again when
+	you turn this off (/fp pawn off) or switch FairPrice to Pawn's scale
+	(/fp gear scale pawn). Pawn can't cap a stat, so its hit weight is adjusted
+	to your hit total instead (G.PawnHitWeight). --]]
+G.PAWN_PROVIDER = "FairPrice"
+function G.PawnScaleKey(list) return '"' .. G.PAWN_PROVIDER .. '":' .. list.scaleID end
 
 -- Pawn keeps its "initialized" flag to itself; it sets PawnPlayerFullName
 -- and loads its class scales once it's ready, so that's the sign.
@@ -1567,9 +1649,7 @@ local function pawnReady()
 end
 
 function G.PawnShouldMatch()
-	local c = FP.Config()
-	local class = UnitClass and select(2, UnitClass("player"))
-	return c.pawnMatch ~= false and class == "HUNTER" and c.gearScale ~= "pawn"
+	return FP.Config().pawnMatch ~= false and G.OwnList() ~= nil
 end
 
 --[[ Pawn has no caps: it counts every point of a stat the same. So the hit
@@ -1578,21 +1658,24 @@ end
 	zero once you're there. Updated when your gear changes. --]]
 G.PAWN_HIT_TAPER = 2
 function G.PawnHitWeight()
+	local list = G.OwnList()
 	local room = G.HitRoom()
 	local share = math.max(0, math.min(1, room / G.PAWN_HIT_TAPER))
-	return (G.HUNTER_WEIGHTS.HitRating or 0) * share
+	return (list and list.weights.HitRating or 0) * share
 end
 
 local function addScale()
-	local values = {}
-	for k, v in pairs(G.HUNTER_WEIGHTS) do values[k] = v end
+	local list = G.OwnList()
+	if not list then return end
+	local key, values = G.PawnScaleKey(list), {}
+	for k, v in pairs(list.weights) do values[k] = v end
 	values.HitRating = G.PawnHitWeight()
-	PawnAddPluginScale(G.PAWN_PROVIDER, G.PAWN_SCALE_ID, "Hunter leveling (FairPrice)", "abd473", values)
+	PawnAddPluginScale(G.PAWN_PROVIDER, list.scaleID, list.label, list.color, values)
 	G.pawnHitWeight = values.HitRating
 	-- Pawn works out a scale's totals and best gems when it starts up; a
 	-- scale added later needs the same, or Pawn can't value items with it
-	if PawnRecalculateScaleTotal then pcall(PawnRecalculateScaleTotal, G.PAWN_SCALE) end
-	if PawnInvalidateBestItemsForScale then pcall(PawnInvalidateBestItemsForScale, G.PAWN_SCALE) end
+	if PawnRecalculateScaleTotal then pcall(PawnRecalculateScaleTotal, key) end
+	if PawnInvalidateBestItemsForScale then pcall(PawnInvalidateBestItemsForScale, key) end
 	-- only the calculated values: wiping Pawn's whole cache (stats too) made it
 	-- re-read every item, and your equipped items came back empty for a while
 	if PawnClearCacheValuesOnly then pcall(PawnClearCacheValuesOnly) end
@@ -1600,29 +1683,66 @@ local function addScale()
 	if PawnResetBags then pcall(PawnResetBags) end
 end
 
+local function classScale(name, class)
+	return type(name) == "string" and name:find('^"Classic":' .. class .. "%d*$") ~= nil
+end
+
+-- One-time repair (1.35): the list of hidden scales used to be shared by the
+-- account, so logging in on another class showed the hunter's scales there.
+local function hideForeignScales(c, class)
+	c.pawnForeignFixed = c.pawnForeignFixed or {}
+	if c.pawnForeignFixed[me()] then return end
+	for name in pairs(PawnCommon.Scales) do
+		if type(name) == "string" and name:find('^"Classic":') and not classScale(name, class) and PawnIsScaleVisible(name) then
+			PawnSetScaleVisible(name, false)
+		end
+	end
+	c.pawnForeignFixed[me()] = true
+end
+
 function G.SyncPawn()
 	if not pawnReady() then return false end
 	local c = FP.Config()
-	if G.PawnShouldMatch() then
+	local class = UnitClass and select(2, UnitClass("player"))
+	if not class then return false end
+	if c.pawnHidden then
+		if class == "HUNTER" then -- only the hunter ever filled the old shared list
+			c.pawnHiddenBy = c.pawnHiddenBy or {}
+			c.pawnHiddenBy[me()] = c.pawnHiddenBy[me()] or c.pawnHidden
+			c.pawnHidden = nil
+		end
+	end
+	hideForeignScales(c, class)
+	local match = G.PawnShouldMatch()
+	local own = match and G.PawnScaleKey(G.OwnList()) or nil
+	-- FairPrice's other lists never show on this character
+	for _, list in pairs(G.CLASS_LISTS) do
+		local key = G.PawnScaleKey(list)
+		if key ~= own and PawnCommon.Scales[key] then PawnSetScaleVisible(key, false) end
+	end
+	c.pawnHiddenBy = c.pawnHiddenBy or {}
+	if match then
 		PawnAddPluginScaleProvider(G.PAWN_PROVIDER, "FairPrice", addScale)
-		if not PawnCommon.Scales[G.PAWN_SCALE] then addScale() end
 		addScale() -- keep the values current
-		c.pawnHidden = c.pawnHidden or {}
-		for name, scale in pairs(PawnCommon.Scales) do
-			if name ~= G.PAWN_SCALE and type(name) == "string" and name:find("HUNTER") and PawnIsScaleVisible(name) then
-				c.pawnHidden[name] = true
+		local hidden = c.pawnHiddenBy[me()] or {}
+		c.pawnHiddenBy[me()] = hidden
+		for name in pairs(PawnCommon.Scales) do
+			if classScale(name, class) and PawnIsScaleVisible(name) then
+				hidden[name] = true
 				PawnSetScaleVisible(name, false)
 			end
 		end
-		PawnSetScaleVisible(G.PAWN_SCALE, true)
+		PawnSetScaleVisible(own, true)
 		return true
 	end
 	-- not matching: give Pawn its own scales back
-	if PawnCommon.Scales[G.PAWN_SCALE] then PawnSetScaleVisible(G.PAWN_SCALE, false) end
-	for name in pairs(c.pawnHidden or {}) do
-		if PawnCommon.Scales[name] then PawnSetScaleVisible(name, true) end
+	local hidden = c.pawnHiddenBy[me()]
+	if hidden then
+		for name in pairs(PawnCommon.Scales) do
+			if classScale(name, class) and (hidden[name] or next(hidden) == nil) then PawnSetScaleVisible(name, true) end
+		end
+		c.pawnHiddenBy[me()] = nil
 	end
-	c.pawnHidden = nil
 	return false
 end
 
@@ -1630,6 +1750,7 @@ do
 	local f = CreateFrame("Frame")
 	f:RegisterEvent("PLAYER_LOGIN")
 	f:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+	f:RegisterEvent("CHARACTER_POINTS_CHANGED")
 	local pending = false
 	f:SetScript("OnEvent", function(_, event)
 		if not (C_Timer and C_Timer.After) then return end
@@ -1638,11 +1759,13 @@ do
 			C_Timer.After(3, function() pcall(G.SyncPawn) end)
 			C_Timer.After(15, function() pcall(G.SyncPawn) end)
 		elseif not pending then
-			-- gear changed: hit total moved, so Pawn's hit weight follows
+			-- gear changed: hit total moved, so Pawn's hit weight follows;
+			-- talents changed: another tree may now lead
 			pending = true
 			C_Timer.After(1, function()
 				pending = false
 				G.ResetHit()
+				G.ResetWeights()
 				pcall(G.SyncPawn)
 			end)
 		end
