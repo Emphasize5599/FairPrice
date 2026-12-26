@@ -342,12 +342,21 @@ end
 
 local reqCache = {}
 local profCache, profCacheAt = nil, -1000
+-- A tooltip still loading has only the item's name or a "Retrieving" line; read
+-- as it is, it would look like an item with no requirements.
+local function tooltipReady(lines)
+	if not lines or #lines < 3 then return false end
+	for _, text in ipairs(lines) do
+		if text == (RETRIEVING_ITEM_INFO or "Retrieving item information") then return false end
+	end
+	return true
+end
 -- {skill = "Engineering", rank = 100, classes = "Mage"}, false for none, nil
 -- when the item isn't loaded yet.
 function G.Requirements(id)
 	if reqCache[id] ~= nil then return reqCache[id] end
 	local lines = G.TooltipLines(id)
-	if not lines or #lines == 0 then return nil end
+	if not tooltipReady(lines) then return nil end
 	local req = {}
 	for _, text in ipairs(lines) do
 		text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -1154,6 +1163,10 @@ function G.Evaluate(yield)
 				-- above the level range
 			elseif G.MeetsRequirements(id) == false then
 				locked = locked + 1 -- a profession you don't have (or not enough skill), or another class
+			elseif G.MeetsRequirements(id) == nil then
+				-- can't tell yet whether you can use it: wait, don't recommend it
+				pending = pending + 1
+				waitInfo = waitInfo + 1
 			else
 				local stats = statsOf(link)
 				if not stats then
@@ -1207,7 +1220,7 @@ function G.Evaluate(yield)
 			local _, _, _, _, _, classID, subclassID = (C_Item.GetItemInfoInstant or GetItemInfoInstant)(e.id)
 			local name, _, quality, _, reqLevel = C_Item.GetItemInfo(e.link)
 			if name and G.Usable(classID, subclassID, level) and (reqLevel or 0) <= level + G.EVAL_AHEAD
-				and G.MeetsRequirements(e.id) ~= false then
+				and G.MeetsRequirements(e.id) then
 				local stats = statsOf(e.link)
 				if stats then
 					suffixRead = suffixRead + 1
@@ -1320,31 +1333,97 @@ end
 
 G.WATCH_BY_GAIN, G.WATCH_BY_VALUE = 2, 3
 
---[[ AHledger's watchlist is shared by all your characters, so each entry
-	remembers which of them want it. A character only takes an item off when no
-	other one still wants it. A claim lapses after 30 days without that
-	character checking gear, so a retired one doesn't hold items forever. --]]
-G.WATCH_CLAIM = 30 * 86400
+--[[ Each character has a watchlist of its own. AHledger keeps one for the whole
+	account, and ahledger-sync keeps that one level with ahledger.com from the
+	saved file: something missing there counts as removed, and the site's list
+	comes back at login. So the saved file always holds everyone's items:
+	  login   (after AHledger has applied what sync brought) AHledger's list is
+	          cut down to this character's. Something new came from the site or
+	          was added without FairPrice: it goes to this character. Something
+	          gone was removed on the site: it comes off every list.
+	  logout  (and /reload) the other characters' items are put back.
+	The lists are in FairPriceDB.watchLists, by character name. --]]
 local function me() return (UnitName and UnitName("player")) or "?" end
-local function claims(id, create)
-	local c = cfg()
-	c.gearWatchOwner = c.gearWatchOwner or {}
-	if create and not c.gearWatchOwner[id] then c.gearWatchOwner[id] = {} end
-	return c.gearWatchOwner[id]
-end
-function G.WatchClaim(id, now) claims(id, true)[me()] = now end
--- Gives up this character's claim; true if another one still wants the item.
-function G.WatchRelease(id, now)
-	local o = claims(id)
-	if not o then return false end
-	o[me()] = nil
-	for who, at in pairs(o) do
-		if now - (tonumber(at) or 0) > G.WATCH_CLAIM then o[who] = nil end
+local function copyList(list)
+	local out = {}
+	for id, w in pairs(list) do
+		local e = {}
+		for k, v in pairs(type(w) == "table" and w or {}) do e[k] = v end
+		out[id] = e
 	end
-	if next(o) then return true end
-	cfg().gearWatchOwner[id] = nil
-	return false
+	return out
 end
+
+local watchSplit = false
+function G.SplitWatchlist()
+	local db = AHledgerDB
+	if watchSplit or type(db) ~= "table" or type(db.watch) ~= "table" then return false end
+	local c = cfg()
+	local lists = c.watchLists
+	if type(lists) ~= "table" then
+		-- 1.35 noted who wants each item instead
+		lists = {}
+		for id, owners in pairs(c.gearWatchOwner or {}) do
+			if db.watch[id] then
+				for who in pairs(owners) do
+					lists[who] = lists[who] or {}
+					lists[who][id] = copyList({ db.watch[id] })[1]
+				end
+			end
+		end
+		c.watchLists = lists
+	elseif c.watchMerged ~= nil and db.fairPriceMerged == c.watchMerged then
+		-- (without that mark AHledger's list isn't the one we saved, for example
+		-- after its saved data was lost: then nothing missing counts as removed)
+		for _, list in pairs(lists) do
+			for id in pairs(list) do if not db.watch[id] then list[id] = nil end end
+		end
+	end
+	c.gearWatchOwner = nil
+	local mine, owned = lists[me()] or {}, {}
+	for _, list in pairs(lists) do for id in pairs(list) do owned[id] = true end end
+	for id, w in pairs(copyList(db.watch)) do if not owned[id] then mine[id] = w end end
+	lists[me()] = mine
+	db.watch = copyList(mine)
+	watchSplit = true
+	return true
+end
+
+function G.MergeWatchlist()
+	local db = AHledgerDB
+	if not watchSplit or type(db) ~= "table" or type(db.watch) ~= "table" then return false end
+	local c = cfg()
+	c.watchLists[me()] = copyList(db.watch)
+	for who, list in pairs(c.watchLists) do
+		if who ~= me() then
+			for id, w in pairs(copyList(list)) do
+				if not db.watch[id] then db.watch[id] = w end
+				-- removed here, but another character still wants it
+				if db.watchRemoved then db.watchRemoved[id] = nil end
+			end
+		end
+	end
+	c.watchMerged = me() .. ":" .. tostring((GetServerTime and GetServerTime()) or time())
+	db.fairPriceMerged = c.watchMerged
+	watchSplit = false
+	return true
+end
+
+local wf = CreateFrame("Frame")
+wf:RegisterEvent("PLAYER_LOGIN")
+wf:RegisterEvent("PLAYER_LOGOUT")
+wf:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_LOGOUT" then
+		G.MergeWatchlist()
+	else
+		-- next frame: every addon's own login work, AHledger's sync included, is done
+		C_Timer.After(0, function()
+			G.SplitWatchlist()
+			local panel = FP.WatchPanel
+			if panel and panel.Refresh then pcall(panel.Refresh) end
+		end)
+	end
+end)
 
 -- Puts upgrades on AHledger's watchlist and takes FairPrice's own entries off
 -- once they're no longer upgrades. Returns added, removed.
@@ -1382,7 +1461,6 @@ function G.SyncWatchlist(list)
 	pick(function(x, y) return (x.perGold or 0) > (y.perGold or 0) end, G.WATCH_BY_VALUE, true)
 	for _, u in ipairs(picked) do
 		want[u.id] = true
-		G.WatchClaim(u.id, now)
 		if not db.watch[u.id] then
 			local name = C_Item.GetItemInfo(u.id)
 			db.watch[u.id] = { name = name, addedAt = now, pctBelow = math.floor(G.DEAL * 100 + 0.5) }
@@ -1396,7 +1474,6 @@ function G.SyncWatchlist(list)
 		if i > 3 then break end
 		for _, part in ipairs({ b.main, b.off }) do
 			want[part.id] = true
-			G.WatchClaim(part.id, now)
 			if not db.watch[part.id] then
 				local name = C_Item.GetItemInfo(part.id)
 				db.watch[part.id] = { name = name, addedAt = now, pctBelow = math.floor(G.DEAL * 100 + 0.5) }
@@ -1452,7 +1529,7 @@ function G.PruneWatchlist(keep, cut)
 					drop = gain ~= nil and gain <= 0.5
 				end
 			end
-			if drop and not G.WatchRelease(id, now) then
+			if drop then
 				db.watch[id] = nil
 				db.watchRemoved = db.watchRemoved or {}
 				db.watchRemoved[id] = now

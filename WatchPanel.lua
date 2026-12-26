@@ -2,8 +2,8 @@
 	FairPrice panel beside AHledger's watchlist.
 
 	Opens on the right edge of the AHledger window whenever its Watchlist tab
-	is showing, and lists the gear on your watchlist with what each piece is
-	worth to you:
+	is showing, and lists the gear on your watchlist that's an upgrade for this
+	character, with what each piece is worth to you:
 	  Gain    Agility-equivalents over what you wear (our stat priority)
 	  Price   lowest buyout in the newest scan (or the median, greyed, when
 	          nobody is selling it)
@@ -149,12 +149,18 @@ function P.Rows()
 			end
 		end
 	end
+	local seen = {} -- watched items, listed or not
 	for id, w in pairs((filter.bundlesOnly or filter.suffixOnly) and {} or watch) do
 		local _, _, _, equipLoc = instant(id)
 		if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG"
 			and (not filter.locs or filter.locs[equipLoc]) and not tooHigh(id) and not G.IsExcludedItem(id) then
 			local name, link = C_Item.GetItemInfo(id)
 			local gain = G.GainFor(id, hitRoom)
+			-- a one-hander that's only worth it as half of a pair
+			local pairOnly = (gain == nil or gain <= 0.5) and pairGain[id] ~= nil
+			seen[id] = true
+			-- Only what this character can use and gains from ("..." while loading).
+			if G.Eligible(id) and (pairOnly or gain == nil or gain > 0.5) then
 			local price = G.LowestListed(id)
 			local median
 			if AHledgerAPI and AHledgerAPI.GetPrice then
@@ -162,21 +168,19 @@ function P.Rows()
 				median = pr and (pr.median7d or pr.median)
 			end
 			local cost = price or median
-			-- a one-hander that's only worth it as half of a pair
-			local pairOnly = (gain == nil or gain <= 0.5) and pairGain[id] ~= nil
 			out[#out + 1] = {
 				id = id, link = link, name = name or w.name or ("item " .. id),
 				gain = (not pairOnly) and gain or nil, pairOnly = pairOnly, price = price, median = median, listed = price ~= nil,
 				value = (not pairOnly and gain and cost and cost > 0) and gain / (cost / 10000) or nil,
 				under = (price and median and median > 0) and (median - price) / median or nil,
 			}
+			end
 		end
 	end
 	-- upgrades from the last gear check that aren't on the watchlist (the
 	-- watchlist keeps only the best few per slot), and random-stat greens
 	if not filter.bundlesOnly then
-		local shown = {}
-		for _, r in ipairs(out) do if not r.bundle then shown[r.id] = true end end
+		local shown = seen
 		for _, u in ipairs(G.last and G.last.list or {}) do
 			local _, _, _, equipLoc = instant(u.id)
 			if (u.suffix or not shown[u.id]) and (not filter.locs or filter.locs[equipLoc])

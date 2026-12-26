@@ -1,4 +1,4 @@
-"""Offline tests: class scoring lists, Pawn scales and shared watchlist claims. Needs: pip install lupa"""
+"""Offline tests: class scoring lists, Pawn scales, per-character watchlists and the gear panel. Needs: pip install lupa"""
 import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 from lupa.lua51 import LuaRuntime
@@ -45,9 +45,61 @@ H=mk('Bru','HUNTER','9,0,0',"{gearHitBonus=1}")
 for i in '123': H.execute(f"""VIS['"Classic":HUNTER{i}']=true""")
 assert H.eval("FairPrice.Gear.SyncPawn()"); print(vis(H)); assert H.eval("FairPrice.Gear.HitState().bonus")==1
 assert H.eval("FairPrice.Gear.Score(ITEMS[3][4])")==5
-# shared watchlist: hunter wants item 3; the paladin can't use it as an upgrade but must leave it
-H.execute("FairPrice.Gear.GainFor=function() return 5 end; FairPrice.Gear.SyncWatchlist({{id=3,gain=5,price=1}})")
-P=mk('Bern','PALADIN','0,0,0',"{gearWatchOwner={[3]={Bru=1000000}}}"); P.execute("AHledgerDB.watch={[3]={name='c'}}; FairPrice.Gear.GainFor=function() return 0 end; FairPrice.Gear.SyncWatchlist({{id=2,gain=3,price=1}})")
-assert P.eval("AHledgerDB.watch[3]~=nil and AHledgerDB.watch[2]~=nil"); assert H.eval("cfg.gearWatchOwner[3].Bru~=nil")
-P.execute("NOW=1000000+40*86400; FairPrice.Gear.SyncWatchlist({{id=2,gain=3,price=1}})"); assert P.eval("AHledgerDB.watch[3]==nil and AHledgerDB.watch[2]~=nil")
+# Each character has its own watchlist; the saved file holds everyone's.
+from lupa.lua51 import LuaRuntime as _LR
+class Account:
+    """Saved data carried from one login to the next, like the game does."""
+    def __init__(s, cfg, watch): s.cfg, s.db = cfg, "{watch=%s,watchRemoved={}}" % watch
+    def login(s, name, cls, site=''):
+        L = mk(name, cls, '0,0,0', s.cfg)
+        L.execute("AHledgerDB=" + s.db)
+        L.execute(site)                       # what AHledger's sync does at login
+        assert L.eval("FairPrice.Gear.SplitWatchlist()"); return L
+    def logout(s, L):
+        assert L.eval("FairPrice.Gear.MergeWatchlist()")
+        L.execute("""function ser(v) if type(v)~='table' then return type(v)=='string' and string.format('%q',v) or tostring(v) end
+          local o={} for k,x in pairs(v) do o[#o+1]='['..ser(k)..']='..ser(x) end return '{'..table.concat(o,',')..'}' end""")
+        s.cfg, s.db = L.eval("ser(cfg)"), L.eval("ser(AHledgerDB)")
+def ids(L, t="AHledgerDB.watch"):
+    return L.eval("(function() local o={} for k in pairs(%s) do o[#o+1]=k end table.sort(o) return table.concat(o,',') end)()" % t)
+# the old shared list, with who wants what, is divided up
+A = Account("{gearWatchOwner={[1]={Bru=1},[2]={Bern=1},[3]={Bru=1,Bern=1}}}", "{[1]={pctBelow=20},[2]={pctBelow=20},[3]={pctBelow=20},[4]={below=5}}")
+L = A.login('Bru', 'HUNTER'); assert ids(L) == '1,3,4', ids(L); assert L.eval("cfg.gearWatchOwner==nil and AHledgerDB.watch[4].below==5")
+# removing something another character wants must not remove it from the account
+L.execute("AHledgerDB.watch[3]=nil; AHledgerDB.watchRemoved[3]=50; AHledgerDB.watch[1]=nil; AHledgerDB.watchRemoved[1]=50; AHledgerDB.watch[5]={}")
+A.logout(L); assert ids(L) == '2,3,4,5', ids(L); assert ids(L, "AHledgerDB.watchRemoved") == '1'
+L = A.login('Bern', 'PALADIN'); assert ids(L) == '2,3', ids(L); A.logout(L); assert ids(L) == '2,3,4,5'
+# /reload keeps the list; a new character starts empty
+L = A.login('Bern', 'PALADIN'); assert ids(L) == '2,3'; A.logout(L)
+L = A.login('Newbie', 'HUNTER'); assert ids(L) == ''; A.logout(L)
+# site: 6 added goes to who logs in, 2 removed comes off Bern's list too
+L = A.login('Bru', 'HUNTER', "AHledgerDB.watch[6]={fromSite=true}; AHledgerDB.watch[2]=nil"); assert ids(L) == '4,5,6', ids(L); A.logout(L)
+L = A.login('Bern', 'PALADIN'); assert ids(L) == '3', ids(L); A.logout(L)
+# AHledger's saved data lost: nobody's list is emptied
+A.db = "{watch={}}"; L = A.login('Bru', 'HUNTER'); assert ids(L) == '4,5,6'; A.logout(L); assert ids(L) == '3,4,5,6'
+# logging out before the split leaves the saved list alone
+L = mk('Bru', 'HUNTER', '0,0,0', A.cfg); L.execute("AHledgerDB=" + A.db); assert L.eval("FairPrice.Gear.MergeWatchlist()") is False
+print('watchlists ok')
+
+# The gear panel lists only what this character can use and gains from.
+H.execute(open(os.path.join(HERE, '..', 'WatchPanel.lua'), encoding='utf-8').read())
+H.execute("""
+local G=FairPrice.Gear
+for i=10,14 do ITEMS[i]={'INVTYPE_HEAD',4,1,{Agility=1}} end
+GAIN={[10]=5,[11]=-4,[12]=6,[13]=0.2}; G.GainFor=function(id) return GAIN[id] end
+G.HitRoom=function() return 0 end; G.LowestListed=function() return 10000 end; G.Usable=function() return true end
+TIP={[10]={'a','Head','31 Armor'},[11]={'a','Head','31 Armor'},[12]={'a','Head','31 Armor','Requires Engineering (120)'},[13]={'a','Head','31 Armor'},[14]={'a'}}
+G.TooltipLines=function(id) return TIP[id] end
+GetNumSkillLines=function() return 1 end; GetSkillLineInfo=function() return 'Skinning',false,false,100 end
+G.last={list={{id=11,gain=9,price=1,link='[stale]'}}}
+AHledgerDB.watch={[10]={},[11]={},[12]={},[13]={},[14]={}}
+function panel() local o={} for _,r in ipairs(FairPrice.WatchPanel.Rows()) do o[#o+1]=r.id end table.sort(o) return table.concat(o,',') end
+""")
+assert H.eval("panel()") == '10,14', H.eval("panel()")   # 14 is still loading
+assert H.eval("FairPrice.Gear.MeetsRequirements(12)") is False
+# a half-loaded tooltip isn't remembered as "no requirements"
+assert H.eval("FairPrice.Gear.MeetsRequirements(14)") is None
+H.execute("TIP[14]={'Goggles','Head','31 Armor','Requires Engineering (120)'}"); assert H.eval("FairPrice.Gear.MeetsRequirements(14)") is False
+assert H.eval("panel()") == '10'
+print('panel ok')
 print('ALL OK')
